@@ -1,0 +1,23 @@
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+httpx
+websockets
+aiohttp
+pyjwt
+redis
+# anthropic  # Replaced by Gemini
+google-generativeai
+aiokafka
+pinecone-client
+numpy
+# onnxruntime # Uncomment for local inference
+python-multipart
+python-dotenv
+aiomysql
+cryptography
+pymysql
+passlib[bcrypt]
+sqlalchemy
+

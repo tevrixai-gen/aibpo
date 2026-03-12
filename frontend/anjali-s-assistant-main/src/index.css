@@ -1,0 +1,106 @@
+@import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 270 100% 4%;
+    --foreground: 0 0% 95%;
+
+    --card: 270 30% 8%;
+    --card-foreground: 0 0% 95%;
+
+    --popover: 270 30% 8%;
+    --popover-foreground: 0 0% 95%;
+
+    --primary: 45 97% 56%;
+    --primary-foreground: 270 100% 4%;
+
+    --secondary: 263 67% 35%;
+    --secondary-foreground: 0 0% 95%;
+
+    --muted: 270 20% 15%;
+    --muted-foreground: 270 10% 55%;
+
+    --accent: 336 67% 30%;
+    --accent-foreground: 0 0% 95%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 95%;
+
+    --border: 270 20% 18%;
+    --input: 270 20% 18%;
+    --ring: 45 97% 56%;
+
+    --radius: 0.75rem;
+
+    --glass-bg: 270 30% 10%;
+    --glass-border: 0 0% 100%;
+    --gradient-indigo: 263 67% 35%;
+    --gradient-crimson: 336 67% 30%;
+
+    --sidebar-background: 270 30% 6%;
+    --sidebar-foreground: 0 0% 90%;
+    --sidebar-primary: 45 97% 56%;
+    --sidebar-primary-foreground: 270 100% 4%;
+    --sidebar-accent: 270 20% 15%;
+    --sidebar-accent-foreground: 0 0% 90%;
+    --sidebar-border: 270 20% 18%;
+    --sidebar-ring: 45 97% 56%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Source Sans 3', sans-serif;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Tiro Devanagari Hindi', serif;
+  }
+}
+
+@layer utilities {
+  .glass-panel {
+    background: hsl(var(--glass-bg) / 0.5);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid hsl(var(--glass-border) / 0.1);
+  }
+
+  .bg-canvas-gradient {
+    background: 
+      radial-gradient(ellipse at 20% 80%, hsl(var(--gradient-indigo) / 0.4) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 20%, hsl(var(--gradient-crimson) / 0.3) 0%, transparent 50%),
+      hsl(var(--background));
+  }
+}
+
+/* Mandala animation rings */
+@keyframes mandala-inner {
+  0%, 100% { transform: scale(1); opacity: 0.8; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+@keyframes mandala-mid {
+  0%, 100% { transform: scale(1); opacity: 0.4; }
+  50% { transform: scale(1.08); opacity: 0.6; }
+}
+@keyframes mandala-outer {
+  0%, 100% { transform: scale(1); opacity: 0.15; }
+  50% { transform: scale(1.05); opacity: 0.25; }
+}
+@keyframes fade-up-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dissolve-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.8); }
+}
