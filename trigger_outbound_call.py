@@ -27,9 +27,11 @@ def create_room() -> str:
 
 def initiate_outbound_call(room_id: str, to_number: str) -> dict:
     """Step 2: Tell VideoSDK to call the phone number via the SIP trunk."""
+    from_number = os.getenv("TWILIO_PHONE_NUMBER", "+19402455993").replace(" ", "")
     payload = {
         "roomId": room_id,
         "sipCallTo": to_number,    # phone number to call e.g. "+919999999999"
+        "sipCallFrom": from_number, # caller ID shown on recipient's phone
         "gatewayId": "bc9f1294-3af2-4b12-bd70-065a384a8d81",  # Tevrix_Twilio_Outbound
         "agentId": AGENT_ID,
     }
