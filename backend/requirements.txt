@@ -1,23 +1,57 @@
-fastapi
-uvicorn
-pydantic
-pydantic-settings
-httpx
-websockets
-aiohttp
-pyjwt
-redis
-# anthropic  # Replaced by Gemini
-google-generativeai
-aiokafka
-pinecone-client
-numpy
-# onnxruntime # Uncomment for local inference
-python-multipart
-python-dotenv
-aiomysql
-cryptography
-pymysql
-passlib[bcrypt]
-sqlalchemy
+# --- Core Framework ---
+fastapi==0.110.0
+uvicorn[standard]==0.27.1
+pydantic==2.6.3
+pydantic-settings==2.2.1
 
+# --- Database & Storage ---
+sqlalchemy[asyncio]==2.0.28
+asyncpg==0.29.0
+alembic==1.13.1
+redis[hiredis]==5.0.3
+clickhouse-connect==0.7.3
+minio==7.2.5
+pgvector==0.2.5
+torch==2.2.1
+numpy==1.26.4
+
+# --- Messaging & Task Queues ---
+aiokafka==0.10.0
+aio-pika==9.4.0
+celery==5.3.6
+
+# --- Security & Auth ---
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.9
+
+# --- Observability & Logging ---
+prometheus-client==0.20.0
+prometheus-fastapi-instrumentator==7.0.0
+elasticsearch==8.13.0
+sentry-sdk[fastapi]==1.40.6
+loguru==0.7.2
+slowapi==0.1.9
+
+# --- Utilities ---
+httpx==0.27.0
+python-dotenv==1.0.1
+pytz==2024.1
+uuid==1.30
+kafka-python==2.0.2
+clickhouse-driver==0.2.6
+openai==1.14.2
+tenacity
+faster-whisper==1.0.1
+transformers==4.38.2
+librosa==0.10.1
+soundfile==0.12.1
+
+# --- Voice / Telephony Stack ---
+webrtcvad==2.0.10
+livekit==0.11.1
+livekit-api==0.6.0
+deepgram-sdk==3.2.7
+pyaudio==0.2.14
+websockets==12.0
+cachetools==5.3.3

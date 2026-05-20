@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "voice-platform.fullname" . }}
+  labels:
+    app: voice-engine
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app: voice-engine
+  template:
+    metadata:
+      labels:
+        app: voice-engine
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.service.metricsPort }}"
+    spec:
+      hostNetwork: true # CRITICAL for WebRTC UDP performance
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: signaling
+              containerPort: {{ .Values.service.signalingPort }}
+              protocol: TCP
+            - name: rtp
+              containerPort: {{ .Values.service.rtpPort }}
+              protocol: UDP
+            - name: metrics
+              containerPort: {{ .Values.service.metricsPort }}
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          # Health Checks (Circuit Breaker layer)
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: signaling
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            failureThreshold: 2 # Fast fail if node gets stuck
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: signaling
+            initialDelaySeconds: 5
+            periodSeconds: 5

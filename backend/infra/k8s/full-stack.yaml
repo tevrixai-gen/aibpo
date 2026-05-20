@@ -1,0 +1,476 @@
+---
+# ============================================================================
+# FreeSWITCH DaemonSet — 1 pod per media-labeled node
+# hostNetwork=true: eliminates NAT overhead, pinned RTP ports per host
+# ============================================================================
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: freeswitch
+  namespace: aibpo
+  labels:
+    app: freeswitch
+    tier: media
+spec:
+  selector:
+    matchLabels:
+      app: freeswitch
+  updateStrategy:
+    type: OnDelete    # Manual rollout — never kill a node mid-call
+  template:
+    metadata:
+      labels:
+        app: freeswitch
+    spec:
+      nodeSelector:
+        role: media
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 300   # 5min drain — finish active calls
+      containers:
+        - name: freeswitch
+          image: signalwire/freeswitch:latest
+          env:
+            - name: FREESWITCH_LOG_LEVEL
+              value: "WARNING"
+          ports:
+            - containerPort: 5080
+              protocol: UDP
+              hostPort: 5080
+            - containerPort: 5080
+              protocol: TCP
+              hostPort: 5080
+          volumeMounts:
+            - name: fs-config
+              mountPath: /etc/freeswitch
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "1Gi"
+            limits:
+              cpu: "4000m"
+              memory: "4Gi"
+          lifecycle:
+            preStop:
+              exec:
+                # Drain: stop accepting new calls, wait for active ones
+                command: ["fs_cli", "-x", "sofia profile external stop"]
+          livenessProbe:
+            exec:
+              command: ["fs_cli", "-x", "status"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["fs_cli", "-x", "sofia status profile external"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+      volumes:
+        - name: fs-config
+          configMap:
+            name: freeswitch-config
+
+---
+# ============================================================================
+# LiveKit Deployment — RTC nodes
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit
+  namespace: aibpo
+  labels:
+    app: livekit
+    tier: rtc
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: livekit
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: livekit
+    spec:
+      nodeSelector:
+        role: rtc
+      terminationGracePeriodSeconds: 180
+      containers:
+        - name: livekit
+          image: livekit/livekit-server:latest
+          command: ["--config", "/etc/livekit/config.yaml"]
+          ports:
+            - containerPort: 7880
+              name: http
+            - containerPort: 7881
+              name: rtc-tcp
+            - containerPort: 7882
+              protocol: UDP
+              name: rtc-udp
+            - containerPort: 5090
+              protocol: UDP
+              name: sip
+          volumeMounts:
+            - name: livekit-config
+              mountPath: /etc/livekit
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "2Gi"
+            limits:
+              cpu: "4000m"
+              memory: "8Gi"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 7880
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 7880
+            initialDelaySeconds: 10
+            periodSeconds: 5
+      volumes:
+        - name: livekit-config
+          configMap:
+            name: livekit-config
+
+---
+# ============================================================================
+# LiveKit HPA — scale on concurrent rooms
+# ============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: livekit-hpa
+  namespace: aibpo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: livekit
+  minReplicas: 3
+  maxReplicas: 30
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 20
+      policies:
+        - type: Pods
+          value: 3
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 300   # 5min — rooms must drain first
+
+---
+# ============================================================================
+# Kamailio Deployment — SIP router nodes (hostNetwork for UDP)
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kamailio
+  namespace: aibpo
+  labels:
+    app: kamailio
+    tier: sip
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: kamailio
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: kamailio
+    spec:
+      nodeSelector:
+        role: sip
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: kamailio
+          image: kamailio/kamailio:5.7
+          ports:
+            - containerPort: 5060
+              protocol: UDP
+            - containerPort: 5060
+              protocol: TCP
+          volumeMounts:
+            - name: kamailio-cfg
+              mountPath: /etc/kamailio
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          livenessProbe:
+            exec:
+              command: ["kamctl", "rpc", "core.uptime"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+      volumes:
+        - name: kamailio-cfg
+          configMap:
+            name: kamailio-config
+
+---
+# ============================================================================
+# FastAPI Deployment
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fastapi
+  namespace: aibpo
+  labels:
+    app: fastapi
+    tier: api
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: fastapi
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 2
+  template:
+    metadata:
+      labels:
+        app: fastapi
+    spec:
+      nodeSelector:
+        role: core
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: fastapi
+          image: aibpo/backend:latest
+          command:
+            - uvicorn
+            - app.main:app
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8000"
+            - --workers
+            - "4"
+            - --loop
+            - uvloop
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: aibpo-secrets
+            - configMapRef:
+                name: aibpo-config
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          livenessProbe:
+            httpGet:
+              path: /system-check
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /system-check
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+
+---
+# ============================================================================
+# AI Worker Deployment (GPU-enabled)
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-worker
+  namespace: aibpo
+  labels:
+    app: ai-worker
+    tier: ai
+spec:
+  replicas: 10
+  selector:
+    matchLabels:
+      app: ai-worker
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 5
+  template:
+    metadata:
+      labels:
+        app: ai-worker
+    spec:
+      nodeSelector:
+        role: ai
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: ai-worker
+          image: aibpo/backend:latest
+          command: ["python", "-m", "app.telephony.worker_dispatcher"]
+          env:
+            - name: MAX_CONCURRENT_CALLS
+              value: "50"
+          envFrom:
+            - secretRef:
+                name: aibpo-secrets
+            - configMapRef:
+                name: aibpo-config
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "3Gi"
+              # Uncomment for GPU nodes:
+              # nvidia.com/gpu: "1"
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values: [ai-worker]
+                topologyKey: kubernetes.io/hostname
+
+---
+# ============================================================================
+# AI Worker HPA — custom metric: active_calls per pod
+# ============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ai-worker-hpa
+  namespace: aibpo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ai-worker
+  minReplicas: 10
+  maxReplicas: 200
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+    - type: Pods
+      pods:
+        metric:
+          name: active_calls_per_worker
+        target:
+          type: AverageValue
+          averageValue: "40"   # Scale up when any worker exceeds 40 calls
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 15
+      policies:
+        - type: Pods
+          value: 10
+          periodSeconds: 30
+        - type: Percent
+          value: 50
+          periodSeconds: 30
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300
+
+---
+# ============================================================================
+# Services
+# ============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: fastapi-svc
+  namespace: aibpo
+spec:
+  selector:
+    app: fastapi
+  ports:
+    - port: 80
+      targetPort: 8000
+  type: ClusterIP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit-svc
+  namespace: aibpo
+spec:
+  selector:
+    app: livekit
+  ports:
+    - name: http
+      port: 7880
+      targetPort: 7880
+    - name: rtc-tcp
+      port: 7881
+      targetPort: 7881
+    - name: sip
+      port: 5090
+      targetPort: 5090
+      protocol: UDP
+  type: LoadBalancer
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fastapi-lb
+  namespace: aibpo
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+spec:
+  selector:
+    app: fastapi
+  ports:
+    - port: 443
+      targetPort: 8000
+  type: LoadBalancer

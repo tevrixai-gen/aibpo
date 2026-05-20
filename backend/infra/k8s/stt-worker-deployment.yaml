@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stt-worker
+  namespace: ai-bpo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stt-worker
+  template:
+    metadata:
+      labels:
+        app: stt-worker
+    spec:
+      tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-t4 # Example for GKE
+      containers:
+      - name: stt-worker
+        image: backend:latest
+        command: ["python", "-m", "app.voice.services.stt.worker"]
+        resources:
+          limits:
+            nvidia.com/gpu: 1 # Reserved 1 GPU
+          requests:
+            nvidia.com/gpu: 1
+        envFrom:
+        - secretRef:
+            name: backend-secret
+        env:
+        - name: REDIS_URL
+          value: "redis://redis:6379/0"

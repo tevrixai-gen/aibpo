@@ -1,0 +1,39 @@
+<!--
+  FreeSWITCH Node 1 — Public Dialplan
+  Every inbound call is stamped with a UUID and bridged to LiveKit SIP ingress.
+  AI logic lives OUTSIDE FreeSWITCH — FS is pure media edge, zero intelligence.
+-->
+<include>
+  <context name="public">
+
+    <!-- ── Inbound: Route ALL DIDs to LiveKit SIP Ingress ── -->
+    <extension name="inbound_to_livekit" continue="false">
+      <condition field="destination_number" expression="^(.+)$">
+
+        <!-- Stamp call UUID for tracing -->
+        <action application="set" data="call_uuid=${uuid}"/>
+        <action application="set" data="sip_h_X-Call-UUID=${uuid}"/>
+        <action application="set" data="sip_h_X-DID=${destination_number}"/>
+
+        <!-- RTP: no secure media (internal only), rewrite timestamps for jitter -->
+        <action application="set" data="rtp_secure_media=false"/>
+        <action application="set" data="rtp_rewrite_timestamps=true"/>
+
+        <!-- Suppress transcoding: PCMU end-to-end for lowest latency -->
+        <action application="set" data="codec_string=PCMU,PCMA"/>
+
+        <!-- Signal AI backend via HTTP before bridging -->
+        <action application="curl" data="http://fastapi:8000/api/v1/telephony/exotel/connect method=POST content-type=application/json body={&quot;call_id&quot;:&quot;${uuid}&quot;,&quot;did&quot;:&quot;${destination_number}&quot;,&quot;caller&quot;:&quot;${caller_id_number}&quot;}"/>
+
+        <!-- Bridge to LiveKit SIP Ingress Gateway -->
+        <action application="bridge" data="sofia/external/sip:${destination_number}@livekit:5060;transport=tcp"/>
+
+        <!-- Fallback: if LiveKit unavailable, play holding message -->
+        <action application="answer"/>
+        <action application="playback" data="tone_stream://%(400,200,400,450);loops=3"/>
+        <action application="hangup"/>
+      </condition>
+    </extension>
+
+  </context>
+</include>

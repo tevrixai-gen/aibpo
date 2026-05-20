@@ -1,0 +1,9 @@
+<clickhouse>
+    <logger>
+        <level>information</level>
+    </logger>
+
+    <max_connections>1024</max_connections>
+    <keep_alive_timeout>3</keep_alive_timeout>
+    <max_concurrent_queries>100</max_concurrent_queries>
+</clickhouse>

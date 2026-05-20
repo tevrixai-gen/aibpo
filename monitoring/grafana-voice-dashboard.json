@@ -1,0 +1,25 @@
+{
+  "title": "Voice Engine: Latency & Load",
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Active Calls",
+      "targets": [{ "expr": "calls_active" }],
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 }
+    },
+    {
+      "type": "graph",
+      "title": "P95 End-to-End Latency (ms)",
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(latency_ms_bucket[1m])) by (le))" }],
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 0 }
+    },
+    {
+      "type": "graph",
+      "title": "Calls per Second",
+      "targets": [{ "expr": "rate(latency_ms_count[1m])" }],
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 }
+    }
+  ],
+  "refresh": "5s",
+  "schemaVersion": 30
+}

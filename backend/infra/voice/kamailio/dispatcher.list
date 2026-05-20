@@ -1,0 +1,25 @@
+# ============================================================================
+# Kamailio Dispatcher List — FreeSWITCH Media Edge Nodes
+# Format: group_id  sip_uri  flags  priority  attributes
+#
+# Algorithms available (set in kamailio.cfg ds_select_dst):
+#   0 = hash over callid     (sticky per-call)
+#   4 = round-robin
+#   10 = weight-based
+#   11 = call-load distribution
+#
+# Flags:
+#   0 = no flags
+#   2 = probing enabled
+#   4 = inactive (maintenance)
+#
+# In production: replace 127.0.0.1 with private VPC IPs of FS nodes
+# ============================================================================
+
+# Group 1: Primary FreeSWITCH Cluster (Media Edge)
+1 sip:freeswitch-1:5080 2 50 name=fs1;weight=50
+1 sip:freeswitch-2:5082 2 50 name=fs2;weight=50
+
+# Group 2: Overflow / DR FreeSWITCH Cluster (uncomment when scaling)
+# 2 sip:fs-dr-1:5080 2 30 name=fs-dr-1;weight=30
+# 2 sip:fs-dr-2:5082 2 30 name=fs-dr-2;weight=30

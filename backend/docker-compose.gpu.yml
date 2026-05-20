@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  # The Worker container needs direct GPU access for Phi-3, DistilBERT, and Kokoro
+  worker:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: aibpo_worker_gpu
+    command: python -m app.stream_workers.stream_consumer
+    env_file: .env
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      # Cache HuggingFace models locally so they don't re-download on every container restart
+      - huggingface_cache:/root/.cache/huggingface
+    depends_on:
+      - redis
+      - kafka
+
+  postgres:
+    image: postgres:15
+    container_name: aibpo_db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: ai_calls
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:alpine
+    container_name: aibpo_redis
+    ports:
+      - "6379:6379"
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    container_name: aibpo_zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    container_name: aibpo_kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+volumes:
+  huggingface_cache:

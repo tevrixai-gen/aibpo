@@ -1,0 +1,31 @@
+<!--
+  FreeSWITCH Node 2 — External SIP Profile
+  Identical to fs1 but listens on 5082. RTP ports isolated (16485-16585).
+-->
+<profile name="external">
+  <gateways></gateways>
+  <aliases></aliases>
+  <domains>
+    <domain name="all" alias="true" parse="false"/>
+  </domains>
+  <settings>
+    <param name="sip-port" value="5082"/>
+    <param name="sip-ip" value="auto"/>
+    <param name="ext-sip-ip" value="auto-nat"/>
+    <param name="rtp-ip" value="auto"/>
+    <param name="ext-rtp-ip" value="auto-nat"/>
+    <param name="rtp-timer-name" value="soft"/>
+    <param name="rtp-rewrite-timestamps" value="true"/>
+    <param name="rtp-start-port" value="16485"/>
+    <param name="rtp-end-port" value="16585"/>
+    <param name="inbound-codec-prefs" value="PCMU,PCMA,OPUS"/>
+    <param name="outbound-codec-prefs" value="OPUS,PCMU,PCMA"/>
+    <param name="disable-transcoding" value="true"/>
+    <param name="enable-100rel" value="true"/>
+    <param name="inbound-late-negotiation" value="true"/>
+    <param name="auth-calls" value="false"/>
+    <param name="dtmf-type" value="rfc2833"/>
+    <param name="aggressive-nat-detection" value="true"/>
+    <param name="context" value="public"/>
+  </settings>
+</profile>

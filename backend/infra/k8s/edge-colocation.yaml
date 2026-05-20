@@ -1,0 +1,177 @@
+---
+# ============================================================================
+# Edge Co-location: AI Worker + LiveKit on the SAME node
+# Eliminates the 100-150ms network hop between them
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-worker-edge
+  namespace: aibpo
+  labels:
+    app: ai-worker
+    tier: ai
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: ai-worker
+  template:
+    metadata:
+      labels:
+        app: ai-worker
+    spec:
+      # ── EDGE CO-LOCATION: schedule on the same node as LiveKit ──
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values: [livekit]
+              topologyKey: "kubernetes.io/hostname"   # Same physical node
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values: [ai-worker]
+                topologyKey: kubernetes.io/hostname  # Spread workers across nodes
+      nodeSelector:
+        edge: "true"
+        role: rtc            # Same node pool as LiveKit
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: ai-worker
+          image: aibpo/backend:latest
+          command: ["python", "-m", "app.telephony.worker_dispatcher"]
+          env:
+            - name: MAX_CONCURRENT_CALLS
+              value: "50"
+            - name: AI_WORKER_CLASS
+              value: "ultra"       # Signals dispatcher to use UltraAIWorker
+          envFrom:
+            - secretRef:
+                name: aibpo-secrets
+            - configMapRef:
+                name: aibpo-config
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "2Gi"
+            limits:
+              cpu: "4000m"
+              memory: "6Gi"
+
+---
+# ============================================================================
+# Latency-Based HPA — scale on P95 latency, not CPU
+# Requires Prometheus Adapter (custom metrics)
+# ============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ai-worker-latency-hpa
+  namespace: aibpo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ai-worker-edge
+  minReplicas: 5
+  maxReplicas: 200
+  metrics:
+    # Primary: latency SLO violation
+    - type: Object
+      object:
+        metric:
+          name: aibpo_call_e2e_latency_p95
+        describedObject:
+          apiVersion: v1
+          kind: Namespace
+          name: aibpo
+        target:
+          type: Value
+          value: "700m"   # 700ms — scale up before hitting 900ms SLO
+
+    # Secondary: active calls per worker
+    - type: Pods
+      pods:
+        metric:
+          name: active_calls_per_worker
+        target:
+          type: AverageValue
+          averageValue: "35"
+
+    # Safety: CPU
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 10    # Fast reaction to latency spikes
+      policies:
+        - type: Pods
+          value: 10
+          periodSeconds: 20
+        - type: Percent
+          value: 50
+          periodSeconds: 20
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300   # 5min calm before scale-down
+
+---
+# ============================================================================
+# Prometheus Adapter ConfigMap — expose custom latency metric to HPA
+# ============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-adapter-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    rules:
+    - seriesQuery: 'aibpo_call_e2e_latency_ms_bucket{namespace="aibpo"}'
+      resources:
+        overrides:
+          namespace: {resource: "namespace"}
+      name:
+        matches: "aibpo_call_e2e_latency_ms_bucket"
+        as: "aibpo_call_e2e_latency_p95"
+      metricsQuery: |
+        histogram_quantile(0.95,
+          sum(rate(aibpo_call_e2e_latency_ms_bucket{namespace="aibpo"}[2m]))
+          by (le)
+        )
+    - seriesQuery: 'aibpo_active_calls_total{namespace="aibpo"}'
+      resources:
+        overrides:
+          namespace: {resource: "namespace"}
+          pod: {resource: "pod"}
+      name:
+        as: "active_calls_per_worker"
+      metricsQuery: 'sum(aibpo_active_calls_total) / count(up{job="ai-worker"})'
+
+---
+# ============================================================================
+# Node Labels — apply to K8s nodes before deploy
+# Run: kubectl label nodes <node-name> edge=true role=rtc
+# ============================================================================
+# (Documentation only — apply manually or via node provisioner)
+# Edge nodes (same node for LiveKit + AI Worker):
+#   kubectl label nodes node1 edge=true role=rtc
+#   kubectl label nodes node2 edge=true role=rtc
+# SIP nodes:
+#   kubectl label nodes node3 role=sip
+# Media nodes:
+#   kubectl label nodes node4 role=media

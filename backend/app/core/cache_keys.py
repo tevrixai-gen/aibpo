@@ -1,0 +1,5 @@
+DOMAIN_CONTEXT_KEY = "domain_context:{company_id}:{domain_id}"
+DID_MAPPING_KEY = "did_mapping:{phone_number}"
+SIP_PROVIDER_HEALTH_KEY = "sip_health:{provider_id}"
+WORKER_LOAD_KEY = "worker_load:{worker_id}"
+QUEUE_LOAD_KEY = "queue_load:{queue_id}"

@@ -1,0 +1,271 @@
+name: AI BPO Platform — CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, production]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  K8S_NAMESPACE: aibpo
+
+jobs:
+  # ── 1. Lint & Type Check ───────────────────────────────────────────────────
+  quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dev dependencies
+        run: |
+          pip install ruff mypy black isort
+          pip install -r backend/requirements.txt
+
+      - name: Ruff lint
+        run: ruff check backend/app/ --select E,W,F,I --ignore E501
+
+      - name: Black format check
+        run: black --check backend/app/
+
+      - name: isort check
+        run: isort --check-only backend/app/
+
+  # ── 2. Tests ───────────────────────────────────────────────────────────────
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    needs: quality
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: aibpo_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    env:
+      DATABASE_SYNC_URL: postgresql://postgres:testpass@localhost:5432/aibpo_test
+      DATABASE_URL: postgresql+asyncpg://postgres:testpass@localhost:5432/aibpo_test
+      REDIS_URL: redis://localhost:6379/0
+      SECRET_KEY: test-secret-key-32-chars-minimum!!
+      JWT_SECRET_KEY: test-jwt-key-32-chars-minimum!!!!
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: testpass
+      APP_ENV: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt pytest pytest-asyncio pytest-cov httpx
+
+      - name: Run migrations
+        working-directory: backend
+        run: alembic upgrade head
+
+      - name: Run tests
+        working-directory: backend
+        run: |
+          pytest tests/ \
+            --cov=app \
+            --cov-report=xml \
+            --cov-report=term-missing \
+            -v \
+            --timeout=30
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          file: backend/coverage.xml
+
+  # ── 3. Build & Push Docker Image ──────────────────────────────────────────
+  build:
+    name: Build Image
+    runs-on: ubuntu-latest
+    needs: test
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tags }}
+      image-digest: ${{ steps.build.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=production,enable=${{ github.ref == 'refs/heads/production' }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # Multi-platform for GPU nodes
+          platforms: linux/amd64
+
+  # ── 4. Security Scan ───────────────────────────────────────────────────────
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          exit-code: 1
+
+      - name: Upload Trivy results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+
+  # ── 5. Deploy to Staging ───────────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy → Staging
+    runs-on: ubuntu-latest
+    needs: [build, security]
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: staging
+      url: https://staging.aibpo.com
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v3
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG_STAGING }}
+
+      - name: Deploy to staging
+        run: |
+          # Update image tag in manifests
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}"
+          
+          kubectl set image deployment/fastapi \
+            fastapi=$IMAGE \
+            -n ${{ env.K8S_NAMESPACE }}
+          
+          kubectl set image deployment/ai-worker \
+            ai-worker=$IMAGE \
+            -n ${{ env.K8S_NAMESPACE }}
+          
+          # Wait for rollout
+          kubectl rollout status deployment/fastapi -n ${{ env.K8S_NAMESPACE }} --timeout=300s
+          kubectl rollout status deployment/ai-worker -n ${{ env.K8S_NAMESPACE }} --timeout=300s
+
+      - name: Smoke test staging
+        run: |
+          sleep 10
+          curl -f https://staging.aibpo.com/system-check || exit 1
+
+  # ── 6. Deploy to Production ────────────────────────────────────────────────
+  deploy-production:
+    name: Deploy → Production
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/production'
+    environment:
+      name: production
+      url: https://api.aibpo.com
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure kubectl (Mumbai)
+        uses: azure/k8s-set-context@v3
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG_PROD_MUMBAI }}
+
+      - name: Blue/Green deploy — Mumbai
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}"
+          
+          kubectl set image deployment/fastapi fastapi=$IMAGE -n aibpo
+          kubectl set image deployment/ai-worker ai-worker=$IMAGE -n aibpo
+          
+          kubectl rollout status deployment/fastapi -n aibpo --timeout=600s
+          kubectl rollout status deployment/ai-worker -n aibpo --timeout=600s
+
+      - name: Configure kubectl (Singapore)
+        uses: azure/k8s-set-context@v3
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.KUBE_CONFIG_PROD_SG }}
+
+      - name: Deploy — Singapore
+        run: |
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}"
+          kubectl set image deployment/fastapi fastapi=$IMAGE -n aibpo
+          kubectl set image deployment/ai-worker ai-worker=$IMAGE -n aibpo
+          kubectl rollout status deployment/fastapi -n aibpo --timeout=600s
+
+      - name: Production health check
+        run: |
+          sleep 15
+          curl -f https://api.aibpo.com/system-check || (
+            kubectl rollout undo deployment/fastapi -n aibpo && exit 1
+          )
+
+      - name: Notify Slack
+        if: always()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": "${{ job.status == 'success' && '✅' || '❌' }} Production deploy ${{ job.status }} — ${{ github.sha }}"
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

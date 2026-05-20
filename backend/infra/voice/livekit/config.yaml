@@ -1,0 +1,59 @@
+# ============================================================================
+# LiveKit Server Configuration
+# Optimised for AI BPO: SIP ingress, low-latency audio, Redis pubsub
+# ============================================================================
+
+# ── Server ──────────────────────────────────────────────────────────────────
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  # Port range for media (match docker-compose expose)
+  port_range_start: 50000
+  port_range_end:   60000
+  # Use host IP for ICE candidates (set to server's public IP in prod)
+  use_external_ip: true
+
+# ── Redis (state + pubsub between LiveKit nodes) ─────────────────────────────
+redis:
+  address: redis-voice:6379
+  db: 6
+
+# ── Keys (API auth) ──────────────────────────────────────────────────────────
+keys:
+  # LIVEKIT_API_KEY: LIVEKIT_API_SECRET
+  # Replace with secrets from env in prod — this is a placeholder
+  devkey: secret
+
+# ── SIP Ingress ──────────────────────────────────────────────────────────────
+sip:
+  # SIP server listens on this port
+  port: 5090
+  # Allow SIP from FreeSWITCH nodes (internal only)
+  # In prod: restrict to FS private IPs
+  trusted_networks:
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+
+# ── Room Defaults ────────────────────────────────────────────────────────────
+room:
+  # Auto-create rooms on first participant join
+  auto_create: true
+  # Destroy room 60s after all participants leave
+  empty_timeout: 60
+  # Max participants per room (1 caller + 1 AI worker + 1 monitor)
+  max_participants: 5
+  # Enable Opus DTX (discontinuous transmission) — saves bandwidth on silence
+  enable_opus_dtx: true
+
+# ── Audio Settings ───────────────────────────────────────────────────────────
+audio:
+  active_speaker_update_interval: 100  # ms
+  # Smoothing: prevents rapid speaker switches
+  active_speaker_silence_before_update: 150
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+logging:
+  level: info
+  sample: true   # Sample verbose logs to reduce I/O

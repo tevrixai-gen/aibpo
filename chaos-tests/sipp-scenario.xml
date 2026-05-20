@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+<scenario name="Voice Engine DDoS Simulation">
+  <!-- 1. Send the Initial Call Request (INVITE) -->
+  <send retrans="500">
+    <![CDATA[
+      INVITE sip:ai_agent@[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: ChaosTester <sip:chaos@[local_ip]:[local_port]>;tag=[pid]SIPpTag00[call_number]
+      To: VoiceEngine <sip:ai_agent@[remote_ip]:[remote_port]>
+      Call-ID: [call_id]
+      CSeq: 1 INVITE
+      Contact: sip:chaos@[local_ip]:[local_port]
+      Max-Forwards: 70
+      Subject: Chaos Testing
+      Content-Type: application/sdp
+      Content-Length: [len]
+
+      v=0
+      o=user1 53655765 2353687637 IN IP[local_ip_type] [local_ip]
+      s=-
+      c=IN IP[media_ip_type] [media_ip]
+      t=0 0
+      m=audio [media_port] RTP/AVP 0 101
+      a=rtpmap:0 PCMU/8000
+      a=rtpmap:101 telephone-event/8000
+      a=fmtp:101 0-11,16
+    ]]>
+  </send>
+
+  <!-- 2. Expect intermediate status codes -->
+  <recv response="100" optional="true"></recv>
+  <recv response="180" optional="true"></recv>
+  
+  <!-- 3. Wait for the Rust/OpenSIPS Engine to answer the call -->
+  <recv response="200" rtd="true"></recv>
+
+  <!-- 4. Acknowledge the connection -->
+  <send>
+    <![CDATA[
+      ACK sip:ai_agent@[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: ChaosTester <sip:chaos@[local_ip]:[local_port]>;tag=[pid]SIPpTag00[call_number]
+      To: VoiceEngine <sip:ai_agent@[remote_ip]:[remote_port]>[peer_tag_param]
+      Call-ID: [call_id]
+      CSeq: 1 ACK
+      Contact: sip:chaos@[local_ip]:[local_port]
+      Max-Forwards: 70
+      Content-Length: 0
+    ]]>
+  </send>
+
+  <!-- 5. HOLD CALL OPEN FOR 5 SECONDS to simulate a conversation. 
+       This causes thousands of simultaneous active calls to stack up -->
+  <pause milliseconds="5000"/>
+
+  <!-- 6. Hang up the call -->
+  <send retrans="500">
+    <![CDATA[
+      BYE sip:ai_agent@[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: ChaosTester <sip:chaos@[local_ip]:[local_port]>;tag=[pid]SIPpTag00[call_number]
+      To: VoiceEngine <sip:ai_agent@[remote_ip]:[remote_port]>[peer_tag_param]
+      Call-ID: [call_id]
+      CSeq: 2 BYE
+      Contact: sip:chaos@[local_ip]:[local_port]
+      Max-Forwards: 70
+      Content-Length: 0
+    ]]>
+  </send>
+
+  <!-- 7. Expect successful hangup -->
+  <recv response="200" crlf="true"></recv>
+</scenario>

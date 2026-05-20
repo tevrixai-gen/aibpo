@@ -1,0 +1,29 @@
+replicaCount: 5
+
+image:
+  repository: your-registry/voice-engine
+  pullPolicy: Always
+  tag: "production"
+
+service:
+  type: LoadBalancer
+  signalingPort: 3000
+  rtpPort: 5060
+  metricsPort: 9100
+
+resources:
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 5
+  maxReplicas: 200
+  targetCPUUtilizationPercentage: 65
+
+chaosTesting:
+  enabled: false # Turn true to inject latency and kill pods randomly via network policies

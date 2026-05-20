@@ -1,0 +1,66 @@
+version: "3.9"
+
+services:
+  # Central Orchestrator
+  orchestrator:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    command: python -m app.voice.services.orchestrator.main
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/app_db
+    depends_on:
+      - redis
+
+  # STT Worker (Requires GPU for production)
+  stt_worker:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    command: python -m app.voice.services.stt.worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      - redis
+
+  # NLP Worker
+  nlp_worker:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    command: python -m app.voice.services.nlp.worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - redis
+
+  # LLM Worker
+  llm_worker:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    command: python -m app.voice.services.llm_router.worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on:
+      - redis
+
+  # TTS Worker
+  tts_worker:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    command: python -m app.voice.services.tts.worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - redis

@@ -1,0 +1,195 @@
+version: "3.9"
+
+# ============================================================================
+# AI BPO Platform — Complete Voice Stack
+# Services: Redis · Kamailio · FreeSWITCH ×2 · LiveKit · AI Worker
+# ============================================================================
+
+services:
+
+  # ── Redis (voice pipeline bus) ────────────────────────────────────────────
+  redis-voice:
+    image: redis:7-alpine
+    container_name: redis-voice
+    command: >
+      redis-server
+        --appendonly no
+        --maxmemory 512mb
+        --maxmemory-policy allkeys-lru
+        --tcp-backlog 511
+        --hz 100
+        --dynamic-hz yes
+    ports:
+      - "6381:6379"
+    restart: always
+    networks:
+      - voice-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── Kamailio SIP Router (LB + Failover) ───────────────────────────────────
+  kamailio:
+    image: kamailio/kamailio:5.7
+    container_name: kamailio
+    volumes:
+      - ./infra/voice/kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
+      - ./infra/voice/kamailio/dispatcher.list:/etc/kamailio/dispatcher.list:ro
+    ports:
+      - "5060:5060/udp"
+      - "5060:5060/tcp"
+    depends_on:
+      redis-voice:
+        condition: service_healthy
+    restart: always
+    networks:
+      - voice-net
+    sysctls:
+      - net.core.rmem_max=134217728
+      - net.core.wmem_max=134217728
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD", "kamctl", "rpc", "core.uptime"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── FreeSWITCH Node 1 (Media Edge) ────────────────────────────────────────
+  freeswitch-1:
+    image: signalwire/freeswitch:latest
+    container_name: fs1
+    hostname: freeswitch-1
+    volumes:
+      - ./infra/voice/freeswitch/fs1/conf:/etc/freeswitch:ro
+    ports:
+      - "5080:5080/udp"
+      - "5080:5080/tcp"
+      - "16384-16484:16384-16484/udp"
+    restart: always
+    networks:
+      - voice-net
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    environment:
+      - FREESWITCH_LOG_LEVEL=WARNING
+    depends_on:
+      - kamailio
+    healthcheck:
+      test: ["CMD", "fs_cli", "-x", "status"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ── FreeSWITCH Node 2 (Media Edge) ────────────────────────────────────────
+  freeswitch-2:
+    image: signalwire/freeswitch:latest
+    container_name: fs2
+    hostname: freeswitch-2
+    volumes:
+      - ./infra/voice/freeswitch/fs2/conf:/etc/freeswitch:ro
+    ports:
+      - "5082:5082/udp"
+      - "5082:5082/tcp"
+      - "16485-16585:16485-16585/udp"
+    restart: always
+    networks:
+      - voice-net
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    environment:
+      - FREESWITCH_LOG_LEVEL=WARNING
+    depends_on:
+      - kamailio
+
+  # ── LiveKit SFU (WebRTC Selective Forwarding Unit) ────────────────────────
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: livekit
+    command: --config /etc/livekit/config.yaml
+    volumes:
+      - ./infra/voice/livekit/config.yaml:/etc/livekit/config.yaml:ro
+    ports:
+      - "7880:7880"         # HTTP API
+      - "7881:7881"         # WebRTC TCP
+      - "7882:7882/udp"     # WebRTC UDP (TURN)
+      - "50000-60000:50000-60000/udp"  # RTP/RTCP
+      - "5090:5090/udp"     # SIP ingress
+    restart: always
+    networks:
+      - voice-net
+    depends_on:
+      redis-voice:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7880/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── AI Worker Pool (STT → LLM → TTS) ──────────────────────────────────────
+  ai-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-worker-1
+    command: python -m app.telephony.worker_dispatcher
+    environment:
+      - REDIS_URL=redis://redis-voice:6379/0
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - DEEPGRAM_API_KEY=${DEEPGRAM_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - LIVEKIT_URL=http://livekit:7880
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
+      - MAX_CONCURRENT_CALLS=50
+    depends_on:
+      redis-voice:
+        condition: service_healthy
+    restart: always
+    networks:
+      - voice-net
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2G
+
+  # ── FastAPI Backend (already in main docker-compose, added here for voice) ─
+  fastapi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fastapi-voice
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4 --loop uvloop
+    env_file: .env
+    environment:
+      - REDIS_URL=redis://redis-voice:6379/0
+      - LIVEKIT_URL=http://livekit:7880
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
+      - FASTAPI_PUBLIC_HOST=${FASTAPI_PUBLIC_HOST:-your-ngrok-or-domain.com}
+    ports:
+      - "8000:8000"
+    restart: always
+    networks:
+      - voice-net
+    depends_on:
+      redis-voice:
+        condition: service_healthy
+
+networks:
+  voice-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: 1500

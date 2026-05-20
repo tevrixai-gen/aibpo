@@ -1,0 +1,242 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus"
+    }
+  ],
+  "title": "AI BPO — Voice Pipeline Dashboard",
+  "uid": "aibpo-voice-v1",
+  "tags": ["aibpo", "voice", "real-time"],
+  "timezone": "Asia/Kolkata",
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "🔥 Active Calls",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": 0 },
+              { "color": "yellow", "value": 500 },
+              { "color": "red", "value": 900 }
+            ]
+          },
+          "unit": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus" },
+          "expr": "sum(aibpo_active_calls_total)",
+          "legendFormat": "Active Calls"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "⚡ E2E Call Latency (P50 / P95 / P99)",
+      "type": "timeseries",
+      "gridPos": { "x": 4, "y": 0, "w": 12, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": { "mode": "palette-classic" },
+          "custom": { "lineWidth": 2, "fillOpacity": 10 },
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": 0 },
+              { "color": "yellow", "value": 700 },
+              { "color": "red", "value": 1000 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(aibpo_call_e2e_latency_ms_bucket[5m])) by (le))",
+          "legendFormat": "P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aibpo_call_e2e_latency_ms_bucket[5m])) by (le))",
+          "legendFormat": "P95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(aibpo_call_e2e_latency_ms_bucket[5m])) by (le))",
+          "legendFormat": "P99"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "🎯 SLO: Calls < 900ms E2E",
+      "type": "gauge",
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0, "max": 1,
+          "thresholds": {
+            "steps": [
+              { "color": "red", "value": 0 },
+              { "color": "yellow", "value": 0.95 },
+              { "color": "green", "value": 0.99 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(aibpo_call_e2e_latency_ms_bucket{le='900'}[5m])) / sum(rate(aibpo_call_e2e_latency_ms_count[5m]))",
+          "legendFormat": "SLO"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "📊 Pipeline Latency Breakdown",
+      "type": "bargauge",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 6 },
+      "fieldConfig": {
+        "defaults": { "unit": "ms" }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aibpo_stt_latency_ms_bucket[5m])) by (le))",
+          "legendFormat": "STT P95"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aibpo_llm_ttft_ms_bucket[5m])) by (le))",
+          "legendFormat": "LLM TTFT P95"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aibpo_tts_ttfb_ms_bucket[5m])) by (le))",
+          "legendFormat": "TTS TTFB P95"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "📞 Call Rate (per minute)",
+      "type": "timeseries",
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 6 },
+      "fieldConfig": {
+        "defaults": { "unit": "reqpm", "color": { "mode": "palette-classic" } }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(aibpo_calls_initiated_total[1m])) * 60",
+          "legendFormat": "Initiated"
+        },
+        {
+          "expr": "sum(rate(aibpo_calls_completed_total{status='completed'}[1m])) * 60",
+          "legendFormat": "Completed"
+        },
+        {
+          "expr": "sum(rate(aibpo_call_errors_total[1m])) * 60",
+          "legendFormat": "Errors"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "🤖 AI Worker Queue Depth",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 4, "w": 8, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": 0 },
+              { "color": "yellow", "value": 200 },
+              { "color": "red", "value": 500 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "aibpo_ai_worker_queue_depth",
+          "legendFormat": "Queue Depth"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "🛑 Barge-in Rate",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 14, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": { "unit": "ops" }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(aibpo_barge_in_total[5m]))",
+          "legendFormat": "Barge-ins/sec"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "❌ Error Rate by Type",
+      "type": "piechart",
+      "gridPos": { "x": 4, "y": 14, "w": 8, "h": 6 },
+      "targets": [
+        {
+          "expr": "sum by (error_type) (rate(aibpo_call_errors_total[5m]))",
+          "legendFormat": "{{ error_type }}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "🔄 LLM Fallback Rate",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 14, "w": 8, "h": 6 },
+      "targets": [
+        {
+          "expr": "rate(aibpo_llm_fallbacks_total[5m])",
+          "legendFormat": "{{ primary_model }} → {{ fallback_model }}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "🏠 Redis DID Cache Hit Rate",
+      "type": "gauge",
+      "gridPos": { "x": 20, "y": 14, "w": 4, "h": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0, "max": 1,
+          "thresholds": {
+            "steps": [
+              { "color": "red", "value": 0 },
+              { "color": "yellow", "value": 0.95 },
+              { "color": "green", "value": 0.99 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(aibpo_did_cache_hits_total[5m]) / (rate(aibpo_did_cache_hits_total[5m]) + rate(aibpo_did_cache_misses_total[5m]))",
+          "legendFormat": "Hit Rate"
+        }
+      ]
+    }
+  ]
+}

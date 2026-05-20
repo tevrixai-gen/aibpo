@@ -1,0 +1,166 @@
+groups:
+
+  # ── Voice Pipeline Alerts ──────────────────────────────────────────────────
+
+  - name: voice_pipeline
+    interval: 30s
+    rules:
+
+      # P0: E2E latency breaching 1 second
+      - alert: HighCallLatency
+        expr: histogram_quantile(0.95, rate(aibpo_call_e2e_latency_ms_bucket[5m])) > 1000
+        for: 2m
+        labels:
+          severity: critical
+          team: voice
+        annotations:
+          summary: "P95 call latency > 1000ms"
+          description: "E2E latency at {{ $value }}ms. Target <900ms. Check STT/LLM/TTS services."
+          runbook: "https://wiki.aibpo.com/runbooks/high-latency"
+
+      # P1: STT latency > 400ms
+      - alert: HighSTTLatency
+        expr: histogram_quantile(0.95, rate(aibpo_stt_latency_ms_bucket[5m])) > 400
+        for: 3m
+        labels:
+          severity: warning
+          team: voice
+        annotations:
+          summary: "Deepgram STT P95 > 400ms"
+          description: "STT latency at {{ $value }}ms. Check Deepgram API status."
+
+      # P1: LLM TTFT > 600ms
+      - alert: HighLLMLatency
+        expr: histogram_quantile(0.95, rate(aibpo_llm_ttft_ms_bucket[5m])) > 600
+        for: 3m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "LLM TTFT P95 > 600ms"
+          description: "Model {{ $labels.model }} TTFT at {{ $value }}ms. Consider Groq fallback."
+
+      # P0: Sudden drop in active calls (service down)
+      - alert: ActiveCallsDrop
+        expr: |
+          (aibpo_active_calls_total > 10)
+          and
+          (delta(aibpo_active_calls_total[5m]) < -50)
+        for: 1m
+        labels:
+          severity: critical
+          team: voice
+        annotations:
+          summary: "Active calls dropped suddenly"
+          description: "Active calls fell by {{ $value }} in 5 minutes. Service may be down."
+
+      # P1: High error rate
+      - alert: HighCallErrorRate
+        expr: |
+          rate(aibpo_call_errors_total[5m]) /
+          rate(aibpo_calls_initiated_total[5m]) > 0.05
+        for: 3m
+        labels:
+          severity: warning
+          team: voice
+        annotations:
+          summary: "Call error rate > 5%"
+          description: "Error rate at {{ $value | humanizePercentage }} for company {{ $labels.company_id }}"
+
+      # P1: High barge-in rate (may indicate TTS quality issues)
+      - alert: HighBargeInRate
+        expr: rate(aibpo_barge_in_total[10m]) > 0.3
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "Unusually high barge-in rate"
+          description: "{{ $value | humanize }} barge-ins/sec. AI may be speaking too long."
+
+      # P2: LLM fallback rate high
+      - alert: HighLLMFallbackRate
+        expr: rate(aibpo_llm_fallbacks_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "LLM primary model failing often"
+          description: "{{ $value | humanize }} fallbacks/sec. Check OpenAI API status."
+
+  # ── Infrastructure Alerts ──────────────────────────────────────────────────
+
+  - name: infrastructure
+    interval: 30s
+    rules:
+
+      # P0: AI Worker queue backing up
+      - alert: AIWorkerQueueBacklog
+        expr: aibpo_ai_worker_queue_depth > 500
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "AI Worker Kafka queue depth > 500"
+          description: "Queue depth at {{ $value }}. Scale up AI workers immediately."
+
+      # P0: Redis down
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis is DOWN"
+          description: "Redis instance unreachable. All DID lookups and call state lost."
+
+      # P1: High CPU on AI worker nodes
+      - alert: AIWorkerHighCPU
+        expr: |
+          100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "AI Worker node CPU > 85%"
+          description: "Node {{ $labels.instance }} at {{ $value }}% CPU. HPA should scale."
+
+      # P0: Kamailio SIP router down
+      - alert: KamailioDown
+        expr: up{job="kamailio"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: voice
+        annotations:
+          summary: "Kamailio SIP router is DOWN"
+          description: "All inbound SIP routing is broken. Immediate intervention required."
+
+      # P1: Postgres connections near limit
+      - alert: PostgresConnectionsHigh
+        expr: |
+          sum(pg_stat_activity_count) /
+          sum(pg_settings_max_connections) > 0.80
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Postgres connections > 80% of limit"
+          description: "{{ $value | humanizePercentage }} of max connections used."
+
+      # P1: Disk usage > 80%
+      - alert: DiskSpaceHigh
+        expr: |
+          (node_filesystem_avail_bytes / node_filesystem_size_bytes) < 0.20
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Disk space < 20% remaining"
+          description: "{{ $labels.instance }} {{ $labels.mountpoint }}: {{ $value | humanizePercentage }} free"

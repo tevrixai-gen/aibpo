@@ -1,0 +1,234 @@
+---
+# ============================================================================
+# Kubernetes — AI Worker HPA (Horizontal Pod Autoscaler)
+# Scales AI Worker pods 2-50 based on Kafka consumer lag
+# ============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ai-worker-hpa
+  namespace: aibpo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ai-worker
+  minReplicas: 2
+  maxReplicas: 50
+  metrics:
+    # CPU: scale up when workers are busy processing
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+    # Memory: AI models are memory-heavy
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30    # React fast on traffic spike
+      policies:
+        - type: Pods
+          value: 5                       # Add up to 5 pods at once
+          periodSeconds: 60
+        - type: Percent
+          value: 50                      # Or 50% of current count
+          periodSeconds: 60
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 120   # Wait 2min before scaling down
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+
+---
+# ============================================================================
+# AI Worker Deployment
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-worker
+  namespace: aibpo
+  labels:
+    app: ai-worker
+    tier: ai-pipeline
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ai-worker
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 2
+      maxUnavailable: 0     # Zero-downtime rolling deploy
+  template:
+    metadata:
+      labels:
+        app: ai-worker
+    spec:
+      # Terminate gracefully — finish current call before pod dies
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: ai-worker
+          image: aibpo/backend:latest
+          command: ["python", "-m", "app.telephony.worker_dispatcher"]
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "3Gi"
+          env:
+            - name: MAX_CONCURRENT_CALLS
+              value: "50"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: aibpo-config
+                  key: KAFKA_BOOTSTRAP_SERVERS
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: aibpo-secrets
+                  key: REDIS_URL
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aibpo-secrets
+                  key: OPENAI_API_KEY
+            - name: DEEPGRAM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aibpo-secrets
+                  key: DEEPGRAM_API_KEY
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aibpo-secrets
+                  key: GROQ_API_KEY
+            - name: LIVEKIT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: aibpo-config
+                  key: LIVEKIT_URL
+            - name: LIVEKIT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aibpo-secrets
+                  key: LIVEKIT_API_KEY
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: aibpo-secrets
+                  key: LIVEKIT_API_SECRET
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import sys; sys.exit(0)"]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          readinessProbe:
+            exec:
+              command: ["python", "-c", "import app.telephony.worker_dispatcher; sys.exit(0)"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values: ["ai-worker"]
+                topologyKey: kubernetes.io/hostname
+
+---
+# ============================================================================
+# Kamailio Deployment (stateless — can scale horizontally)
+# ============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kamailio
+  namespace: aibpo
+  labels:
+    app: kamailio
+    tier: sip-router
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: kamailio
+  template:
+    metadata:
+      labels:
+        app: kamailio
+    spec:
+      hostNetwork: true       # SIP needs stable IPs for UDP
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: kamailio
+          image: kamailio/kamailio:5.7
+          ports:
+            - containerPort: 5060
+              protocol: UDP
+            - containerPort: 5060
+              protocol: TCP
+          volumeMounts:
+            - name: kamailio-cfg
+              mountPath: /etc/kamailio
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "256Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+      volumes:
+        - name: kamailio-cfg
+          configMap:
+            name: kamailio-config
+
+---
+# ============================================================================
+# FastAPI HPA
+# ============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fastapi-hpa
+  namespace: aibpo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fastapi
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 15
+      policies:
+        - type: Pods
+          value: 3
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 180

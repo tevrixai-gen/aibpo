@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  # 1. The Core Rust Voice Engine
+  voice-engine:
+    build: 
+      context: ./voice-engine
+      dockerfile: Dockerfile
+    network_mode: "host" # Crucial for WebRTC UDP hole punching
+    environment:
+      - RUST_LOG=info
+    restart: unless-stopped
+
+  # 2. SIP Load Balancer (OpenSIPS)
+  opensips:
+    image: opensips/opensips:latest
+    network_mode: "host"
+    volumes:
+      - ./sip-gateway/opensips.cfg:/etc/opensips/opensips.cfg
+    restart: always
+
+  # 3. Prometheus for scraping <= 1ms metrics
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+
+  # 4. Grafana for Observability
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  grafana-data:

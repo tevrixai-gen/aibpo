@@ -1,0 +1,65 @@
+<!--
+  FreeSWITCH Node 1 — External SIP Profile
+  Optimized for low-latency media edge: no transcoding, late negotiation,
+  tight RTP settings. Listens on port 5080.
+-->
+<profile name="external">
+  <gateways>
+    <!-- Gateways added dynamically via API or static config -->
+  </gateways>
+
+  <aliases>
+  </aliases>
+
+  <domains>
+    <domain name="all" alias="true" parse="false"/>
+  </domains>
+
+  <settings>
+    <!-- SIP Binding -->
+    <param name="sip-port" value="5080"/>
+    <param name="sip-ip" value="auto"/>
+    <param name="ext-sip-ip" value="auto-nat"/>
+
+    <!-- RTP Binding -->
+    <param name="rtp-ip" value="auto"/>
+    <param name="ext-rtp-ip" value="auto-nat"/>
+    <param name="rtp-timer-name" value="soft"/>
+    <param name="rtp-rewrite-timestamps" value="true"/>
+
+    <!-- RTP Port Range (per-node isolation) -->
+    <param name="rtp-start-port" value="16384"/>
+    <param name="rtp-end-port" value="16484"/>
+
+    <!-- Codec Preferences (OPUS first for WebRTC, fallback to PCMU/PCMA) -->
+    <param name="inbound-codec-prefs" value="PCMU,PCMA,OPUS"/>
+    <param name="outbound-codec-prefs" value="OPUS,PCMU,PCMA"/>
+
+    <!-- Performance: disable transcoding where possible -->
+    <param name="disable-transcoding" value="true"/>
+
+    <!-- SIP Features -->
+    <param name="enable-100rel" value="true"/>
+    <param name="inbound-late-negotiation" value="true"/>
+    <param name="nonce-ttl" value="60"/>
+    <param name="auth-calls" value="false"/>
+
+    <!-- DTMF -->
+    <param name="dtmf-type" value="rfc2833"/>
+    <param name="dtmf-duration" value="2000"/>
+
+    <!-- Session Timers -->
+    <param name="enable-timer" value="false"/>
+
+    <!-- NAT -->
+    <param name="aggressive-nat-detection" value="true"/>
+    <param name="apply-nat-acl" value="nat.auto"/>
+
+    <!-- Context for dialplan routing -->
+    <param name="context" value="public"/>
+
+    <!-- TLS (enable in production) -->
+    <!-- <param name="tls" value="true"/> -->
+    <!-- <param name="tls-cert-dir" value="/etc/freeswitch/tls/"/> -->
+  </settings>
+</profile>

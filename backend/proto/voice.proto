@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package voice;
+
+// STT Service: Continuous Streaming Speech-to-Text
+service STTService {
+  rpc StreamTranscribe(stream AudioChunk) returns (stream TranscriptChunk);
+}
+
+// TTS Service: High-speed Streaming Text-to-Speech
+service TTSService {
+  rpc StreamSynthesize(stream TextChunk) returns (stream AudioChunk);
+}
+
+message AudioChunk {
+  bytes audio = 1;      // Raw PCM bytes
+  int32 sample_rate = 2; // e.g. 16000
+}
+
+message TranscriptChunk {
+  string text = 1;
+  bool is_final = 2;    // True if sentence is complete
+  float confidence = 3;
+}
+
+message TextChunk {
+  string text = 1;
+  string voice_id = 2;  // e.g. "kokoro-v1"
+  float speed = 3;
+}

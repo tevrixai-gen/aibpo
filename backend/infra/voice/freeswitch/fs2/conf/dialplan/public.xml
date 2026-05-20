@@ -1,0 +1,20 @@
+<!-- FreeSWITCH Node 2 — identical dialplan to fs1 -->
+<include>
+  <context name="public">
+    <extension name="inbound_to_livekit" continue="false">
+      <condition field="destination_number" expression="^(.+)$">
+        <action application="set" data="call_uuid=${uuid}"/>
+        <action application="set" data="sip_h_X-Call-UUID=${uuid}"/>
+        <action application="set" data="sip_h_X-DID=${destination_number}"/>
+        <action application="set" data="rtp_secure_media=false"/>
+        <action application="set" data="rtp_rewrite_timestamps=true"/>
+        <action application="set" data="codec_string=PCMU,PCMA"/>
+        <action application="curl" data="http://fastapi:8000/api/v1/telephony/exotel/connect method=POST content-type=application/json body={&quot;call_id&quot;:&quot;${uuid}&quot;,&quot;did&quot;:&quot;${destination_number}&quot;,&quot;caller&quot;:&quot;${caller_id_number}&quot;}"/>
+        <action application="bridge" data="sofia/external/sip:${destination_number}@livekit:5060;transport=tcp"/>
+        <action application="answer"/>
+        <action application="playback" data="tone_stream://%(400,200,400,450);loops=3"/>
+        <action application="hangup"/>
+      </condition>
+    </extension>
+  </context>
+</include>
